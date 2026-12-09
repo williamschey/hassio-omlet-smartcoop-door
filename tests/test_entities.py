@@ -1,4 +1,4 @@
-"""Entity behaviour: switch, cover, number, time and the Next Update sensor."""
+"""Entity behaviour: switch, cover, number, time and the timestamp sensors."""
 
 from datetime import datetime
 from unittest.mock import AsyncMock
@@ -18,7 +18,12 @@ from custom_components.omlet_smart_coop.coordinator import (
     NORMAL_UPDATE_INTERVAL,
     CoopCoordinator,
 )
-from custom_components.omlet_smart_coop.sensor import CoopNextUpdateTime
+from custom_components.omlet_smart_coop.sensor import (
+    CoopCloseTime,
+    CoopNextUpdateTime,
+    CoopOpenTime,
+    CoopUpdateTime,
+)
 
 from .conftest import load_device
 
@@ -346,3 +351,44 @@ async def test_next_update_outside_sleep(
 
     sensor = CoopNextUpdateTime(device, coordinator)
     assert sensor.native_value == datetime(2026, 6, 2, 12, 5, tzinfo=tz)
+
+
+async def test_timestamps_keep_api_offset(hass: HomeAssistant, config_entry) -> None:
+    """Fixed: a UTC API time was read as local time, one hour early in Brussels (#25)."""
+    await hass.config.async_set_time_zone("Europe/Brussels")  # CET: UTC+1
+    tz = dt_util.get_default_time_zone()
+
+    device = load_device("door")
+    device.state.door.lastOpenTime = "2026-12-08T06:51:23+00:00"
+    device.state.door.lastCloseTime = "2026-12-07T16:30:00+00:00"
+    device.configuration.general.datetime = "2026-12-08T06:58:00+00:00"
+    coordinator = _coordinator_with(hass, config_entry, device)
+
+    assert CoopOpenTime(device, coordinator).native_value == datetime(
+        2026, 12, 8, 7, 51, 23, tzinfo=tz
+    )
+    assert CoopCloseTime(device, coordinator).native_value == datetime(
+        2026, 12, 7, 17, 30, tzinfo=tz
+    )
+    assert CoopUpdateTime(device, coordinator).native_value == datetime(
+        2026, 12, 8, 7, 58, tzinfo=tz
+    )
+
+
+async def test_next_update_keeps_api_offset(
+    hass: HomeAssistant, config_entry, freezer: FrozenDateTimeFactory
+) -> None:
+    """The next update is the UTC check-in plus the poll interval, in local time."""
+    await hass.config.async_set_time_zone("Europe/Brussels")
+    tz = dt_util.get_default_time_zone()
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=tz))
+
+    device = load_device("door")
+    device.state.general.powerSource = "battery"
+    device.configuration.general.overnightSleepEnable = False
+    device.configuration.general.datetime = "2026-12-08T10:55:00+00:00"
+    device.configuration.general.pollFreq = 600
+    coordinator = _coordinator_with(hass, config_entry, device)
+
+    sensor = CoopNextUpdateTime(device, coordinator)
+    assert sensor.native_value == datetime(2026, 12, 8, 12, 5, tzinfo=tz)
