@@ -25,6 +25,16 @@ from .coordinator import CoopCoordinator
 from .entity import OmletBaseEntity
 
 
+def _parse_api_datetime(value) -> datetime | None:
+    """Parse an API timestamp in Home Assistant's time zone, keeping its offset."""
+    if not isinstance(value, str):
+        return None
+    parsed = dt_util.parse_datetime(value)
+    if parsed is None:
+        return None
+    return dt_util.as_local(parsed)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities):
     """Set up Omlet Smart Coop sensors."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
@@ -126,8 +136,7 @@ class CoopUpdateTime(OmletBaseEntity, SensorEntity):
     def _update_attr(self, device: Device) -> None:
         last_time = device.configuration.general.datetime
         if isinstance(last_time, str):
-            strippedTime = datetime.strptime(last_time[:-6], "%Y-%m-%dT%H:%M:%S")
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = _parse_api_datetime(last_time)
 
 
 class CoopPollingInterval(OmletBaseEntity, SensorEntity):
@@ -168,11 +177,14 @@ class CoopNextUpdateTime(OmletBaseEntity, SensorEntity):
             self._attr_native_value = None
             return
 
-        strippedTime = datetime.strptime(
-            device.configuration.general.datetime[:-6], "%Y-%m-%dT%H:%M:%S"
-        ) + timedelta(seconds=device.configuration.general.pollFreq)
+        last_update = _parse_api_datetime(device.configuration.general.datetime)
+        next_update = (
+            last_update + timedelta(seconds=device.configuration.general.pollFreq)
+            if last_update is not None
+            else None
+        )
         if not device.configuration.general.overnightSleepEnable:
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = next_update
             return
 
         # Naive times in Home Assistant's time zone, the zone dt_util.as_local
@@ -196,7 +208,7 @@ class CoopNextUpdateTime(OmletBaseEntity, SensorEntity):
                 self._attr_native_value = dt_util.as_local(sleep_end)
                 return
 
-        self._attr_native_value = dt_util.as_local(strippedTime)
+        self._attr_native_value = next_update
         return
 
 
@@ -232,8 +244,7 @@ class CoopOpenTime(OmletBaseEntity, SensorEntity):
     def _update_attr(self, device: Device) -> None:
         last_time = device.state.door.lastOpenTime
         if isinstance(last_time, str):
-            strippedTime = datetime.strptime(last_time[:-6], "%Y-%m-%dT%H:%M:%S")
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = _parse_api_datetime(last_time)
 
 
 class CoopCloseTime(OmletBaseEntity, SensorEntity):
@@ -253,8 +264,7 @@ class CoopCloseTime(OmletBaseEntity, SensorEntity):
         # self.device = device
         last_time = device.state.door.lastCloseTime
         if isinstance(last_time, str):
-            strippedTime = datetime.strptime(last_time[:-6], "%Y-%m-%dT%H:%M:%S")
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = _parse_api_datetime(last_time)
 
 
 class CoopDoorFault(OmletBaseEntity, SensorEntity):
@@ -407,8 +417,7 @@ class FeederLastOpenTime(OmletBaseEntity, SensorEntity):
     def _update_attr(self, device: Device) -> None:
         last_time = device.state.feeder.lastOpenTime
         if isinstance(last_time, str):
-            strippedTime = datetime.strptime(last_time[:-6], "%Y-%m-%dT%H:%M:%S")
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = _parse_api_datetime(last_time)
 class FeederLastCloseTime(OmletBaseEntity, SensorEntity):
     """Representation of a feeder last close time sensor."""
     _attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -421,8 +430,7 @@ class FeederLastCloseTime(OmletBaseEntity, SensorEntity):
     def _update_attr(self, device: Device) -> None:
         last_time = device.state.feeder.lastCloseTime
         if isinstance(last_time, str):
-            strippedTime = datetime.strptime(last_time[:-6], "%Y-%m-%dT%H:%M:%S")
-            self._attr_native_value = dt_util.as_local(strippedTime)
+            self._attr_native_value = _parse_api_datetime(last_time)
 class FeederFault(OmletBaseEntity, SensorEntity):
     """Representation of a feeder fault state sensor."""
     def __init__(self, device, coordinator: CoopCoordinator) -> None:
